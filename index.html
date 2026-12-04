@@ -14,98 +14,343 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <style>
 :root{
-  --bg:#111214; --panel:#1a1c1f; --line:#2a2d31; --ink:#eeece5; --ink-2:rgba(238,236,229,.62);
-  --accent:#f4b400; --accent-2:#4db6ff;
+  --bg:#111214; --panel:#1a1c1f; --panel-2:#222529; --line:#2a2d31; --ink:#eeece5; --ink-2:rgba(238,236,229,.62);
+  --accent:#f4b400; --accent-2:#4db6ff; --bad:#ff6b5e;
   --font:"Bahnschrift","DIN Alternate","Roboto","Segoe UI",system-ui,sans-serif;
   --font-c:"Bahnschrift Condensed","DIN Condensed","Roboto Condensed","Arial Narrow",sans-serif;
 }
-*{box-sizing:border-box;margin:0;padding:0}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+[hidden]{display:none!important}
 body{min-height:100vh;background:var(--bg);color:var(--ink);font:400 16px/1.5 var(--font);-webkit-font-smoothing:antialiased;
   background-image:radial-gradient(circle at 20% -10%,rgba(244,180,0,.10),transparent 45%),radial-gradient(circle at 110% 30%,rgba(77,182,255,.08),transparent 40%)}
-.wrap{max-width:1080px;margin:0 auto;padding:clamp(28px,6vw,64px) clamp(18px,4vw,32px) 48px}
+button,input,select{font:inherit;color:inherit}
+.wrap{max-width:1080px;margin:0 auto;padding:clamp(28px,6vw,64px) clamp(18px,4vw,32px) 48px;
+  padding-left:max(clamp(18px,4vw,32px),env(safe-area-inset-left));padding-right:max(clamp(18px,4vw,32px),env(safe-area-inset-right));padding-top:max(clamp(28px,6vw,64px),env(safe-area-inset-top))}
+
+/* barre du compte */
+.top{display:flex;justify-content:flex-end;margin-bottom:18px;min-height:44px}
+.acct{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:14px}
+.acct:hover{border-color:var(--accent)}
+.acct .dot{width:28px;height:28px;border-radius:50%;background:var(--accent);color:#111214;display:grid;place-items:center;font:800 14px/1 var(--font-c)}
+
 header{margin-bottom:clamp(28px,5vw,48px)}
 .tag{display:inline-block;font:700 12px/1 var(--font);letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:14px}
 h1{font:800 clamp(40px,8vw,76px)/.95 var(--font-c);letter-spacing:-.01em;text-transform:uppercase}
 h1 span{color:var(--accent)}
-header p{margin-top:14px;color:var(--ink-2);max-width:46ch}
+header p{margin-top:14px;color:var(--ink-2);max-width:52ch}
+
+/* cartes de jeux */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}
 .card{position:relative;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;
-  color:inherit;text-decoration:none;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
-a.card:hover,a.card:focus-visible{transform:translateY(-4px);border-color:var(--c,var(--accent));box-shadow:0 14px 40px -18px var(--c,var(--accent));outline:none}
+  transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.card:not(.soon):hover,.card:focus-within{transform:translateY(-4px);border-color:var(--c,var(--accent));box-shadow:0 14px 40px -18px var(--c,var(--accent))}
+.card-link{color:inherit;text-decoration:none;display:flex;flex-direction:column;flex:1;outline:none}
 .cover{aspect-ratio:16/10;position:relative;overflow:hidden;background:var(--cover,#24272a)}
 .cover .icon{position:absolute;inset:0;display:grid;place-items:center;font-size:64px;filter:drop-shadow(0 6px 14px rgba(0,0,0,.5))}
-.body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:6px;flex:1}
+.body{padding:16px 18px 8px;display:flex;flex-direction:column;gap:6px;flex:1}
 .body h2{font:800 26px/1 var(--font-c);text-transform:uppercase;letter-spacing:.01em}
 .body p{color:var(--ink-2);font-size:14px}
-.meta{margin-top:auto;padding-top:10px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink-2)}
-.play{font:700 13px/1 var(--font);letter-spacing:.12em;text-transform:uppercase;color:var(--c,var(--accent))}
+.ctrl{font-size:13px;color:var(--ink-2);margin-top:auto;padding-top:6px}
+.actions{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px 12px 18px}
+.lb-btn{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:none;cursor:pointer;font-size:13px;color:var(--ink-2)}
+.lb-btn:hover{color:var(--ink);border-color:var(--c,var(--accent))}
+.play{min-height:44px;display:inline-flex;align-items:center;padding:0 8px;font:700 13px/1 var(--font);letter-spacing:.12em;text-transform:uppercase;color:var(--c,var(--accent));text-decoration:none}
 .card.soon{opacity:.45;border-style:dashed}
 .card.soon .cover{background:repeating-linear-gradient(135deg,#1d1f22 0 12px,#191b1e 12px 24px)}
-.install{display:inline-flex;align-items:center;gap:8px;margin-top:20px;padding:12px 18px;border-radius:999px;border:1.5px solid var(--accent);
-  background:none;color:var(--accent);font:700 14px/1 var(--font);cursor:pointer}
-.install:hover{background:var(--accent);color:#111214}
-.ios-hint{margin-top:16px;font-size:14px;color:var(--ink-2)}
-.wrap{padding-left:max(clamp(18px,4vw,32px),env(safe-area-inset-left));padding-right:max(clamp(18px,4vw,32px),env(safe-area-inset-right));padding-top:max(clamp(28px,6vw,64px),env(safe-area-inset-top))}
-footer{margin-top:48px;color:var(--ink-2);font-size:13px;text-align:center}
-/* couverture Dérive : piste vue de dessus */
+.cover-neon{background:radial-gradient(ellipse at center,#0c1240 0%,#04050f 75%)}
+.cover-neon::before{content:"";position:absolute;inset:16% 14%;border:5px solid #2f66ff;border-radius:14px;box-shadow:0 0 14px #2f66ff,inset 0 0 14px #2f66ff}
+.cover-neon::after{content:"";position:absolute;left:24%;right:24%;top:50%;height:6px;margin-top:-3px;
+  background:radial-gradient(circle,#ffe7c7 2px,transparent 3px) 0 0/22px 6px repeat-x;filter:drop-shadow(0 0 4px #ff9d57)}
+.cover-valbrume{background:linear-gradient(180deg,#bcd5e2 0 38%,#cfe0b2 38%)}
+.cover-valbrume::before{content:"";position:absolute;left:-5%;right:-5%;top:58%;height:16%;background:#f1e5c8;border-top:4px solid #dbc99c;border-bottom:4px solid #dbc99c;transform:rotate(-4deg)}
+.cover-valbrume::after{content:"";position:absolute;left:12%;top:30%;width:22px;height:22px;border-radius:50%;background:#8db88c;box-shadow:190px 30px 0 4px #6f9f78,230px -10px 0 #a4c99d}
 .cover-derive{background:#394030}
 .cover-derive::before{content:"";position:absolute;inset:18% -10%;border:26px solid #24272a;border-radius:50%;transform:rotate(-8deg)}
 .cover-derive::after{content:"";position:absolute;inset:18% -10%;border:26px solid transparent;border-radius:50%;transform:rotate(-8deg);
   border-top-color:rgba(238,236,229,.08);box-shadow:inset 0 0 0 2px rgba(244,180,0,.35)}
+
+.install{display:inline-flex;align-items:center;gap:8px;margin-top:20px;min-height:44px;padding:0 18px;border-radius:999px;border:1.5px solid var(--accent);
+  background:none;color:var(--accent);font:700 14px/1 var(--font);cursor:pointer}
+.install:hover{background:var(--accent);color:#111214}
+.ios-hint{margin-top:16px;font-size:14px;color:var(--ink-2)}
+footer{margin-top:48px;color:var(--ink-2);font-size:13px;text-align:center}
+
+/* fenêtres (connexion, classement) */
+dialog{margin:auto;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 24px);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:0}
+dialog::backdrop{background:rgba(5,6,7,.72);backdrop-filter:blur(3px)}
+.dlg{padding:22px}
+.dlg-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.dlg h3{font:800 28px/1 var(--font-c);text-transform:uppercase}
+.x{width:44px;height:44px;border:0;background:none;cursor:pointer;font-size:22px;color:var(--ink-2);border-radius:8px}
+.x:hover{color:var(--ink);background:var(--panel-2)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--bg);border-radius:10px;margin-bottom:16px}
+.tabs button{min-height:40px;border:0;border-radius:7px;background:none;cursor:pointer;font-weight:700;font-size:14px;color:var(--ink-2)}
+.tabs button[aria-selected=true]{background:var(--panel-2);color:var(--ink)}
+form{display:grid;gap:12px}
+label{display:grid;gap:5px;font-size:13px;color:var(--ink-2)}
+input,select{min-height:46px;padding:0 12px;font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--ink);width:100%}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+.hint{font-size:12px;color:var(--ink-2)}
+.primary{min-height:48px;border:0;border-radius:10px;background:var(--accent);color:#111214;font-weight:800;font-size:15px;cursor:pointer}
+.primary:disabled{opacity:.6;cursor:wait}
+.link{border:0;background:none;color:var(--ink-2);font-size:13px;cursor:pointer;text-decoration:underline;justify-self:start;min-height:32px}
+.msg{font-size:14px;min-height:1em}
+.msg.err{color:var(--bad)} .msg.ok{color:var(--accent)}
+.why{font-size:13px;color:var(--ink-2);margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.me{display:grid;gap:14px}
+.me .big{font:800 34px/1 var(--font-c)}
+.ghost{min-height:46px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;font-weight:700}
+.ghost:hover{border-color:var(--bad);color:var(--bad)}
+
+.lb-sel{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+ol.lb{list-style:none;display:grid;gap:4px;max-height:50vh;overflow:auto}
+ol.lb li{display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:10px;min-height:42px;padding:0 12px;border-radius:8px;background:var(--bg)}
+ol.lb li.mine{outline:1.5px solid var(--accent)}
+ol.lb .rk{font:800 18px/1 var(--font-c);color:var(--ink-2)}
+ol.lb li:nth-child(1) .rk{color:var(--accent)}
+ol.lb .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ol.lb .sc{font:700 17px/1 var(--font-c);font-variant-numeric:tabular-nums;white-space:nowrap}
+.empty{color:var(--ink-2);font-size:14px;padding:18px 4px;text-align:center}
+@media (prefers-reduced-motion:reduce){.card{transition:none}}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="top"><button class="acct" id="acctBtn" hidden><span id="acctLbl">Se connecter</span></button></div>
   <header>
     <span class="tag">Salle de jeux</span>
     <h1>Choisis<br>ton <span>jeu</span></h1>
-    <p>Clique sur un jeu pour lancer une partie. Le bouton « Arcade » du jeu te ramène ici.</p>
+    <p>Clique sur un jeu pour lancer une partie. Le bouton « Arcade » du jeu te ramène ici. Le compte est optionnel : il sert à sauvegarder tes records en ligne et à entrer au classement.</p>
     <button class="install" id="installBtn" hidden>⬇ Installer sur cet appareil</button>
     <p class="ios-hint" id="iosHint" hidden>Sur iPhone : touche <b>Partager</b> puis <b>Sur l'écran d'accueil</b> pour l'avoir comme une appli.</p>
   </header>
   <main class="grid" id="grid"></main>
   <footer>Fait avec Claude · Seyni</footer>
 </div>
+
+<!-- Connexion / inscription -->
+<dialog id="authDlg">
+  <div class="dlg">
+    <div class="dlg-head"><h3 id="authTitle">Mon compte</h3><button class="x" data-close aria-label="Fermer">✕</button></div>
+
+    <div id="authForms">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabIn" aria-selected="true">Connexion</button>
+        <button role="tab" id="tabUp" aria-selected="false">Créer un compte</button>
+      </div>
+      <form id="fIn">
+        <label>Email<input type="email" name="email" autocomplete="email" required></label>
+        <label>Mot de passe<input type="password" name="password" autocomplete="current-password" required minlength="6"></label>
+        <p class="msg" id="mIn" role="status"></p>
+        <button class="primary">Se connecter</button>
+        <button type="button" class="link" id="forgot">Mot de passe oublié ?</button>
+      </form>
+      <form id="fUp" hidden>
+        <label>Pseudo<input name="pseudo" autocomplete="nickname" required pattern="[A-Za-z0-9_\-]{3,20}" maxlength="20">
+          <span class="hint">3 à 20 caractères : lettres, chiffres, - ou _. Visible dans les classements.</span></label>
+        <label>Email<input type="email" name="email" autocomplete="email" required></label>
+        <label>Mot de passe<input type="password" name="password" autocomplete="new-password" required minlength="6">
+          <span class="hint">6 caractères minimum.</span></label>
+        <p class="msg" id="mUp" role="status"></p>
+        <button class="primary">Créer mon compte</button>
+      </form>
+      <p class="why">Sans compte, tes records restent sur cet appareil. Avec un compte, ils te suivent partout et tu apparais au classement.</p>
+    </div>
+
+    <form id="fReset" hidden>
+      <label>Nouveau mot de passe<input type="password" name="password" autocomplete="new-password" required minlength="6"></label>
+      <p class="msg" id="mReset" role="status"></p>
+      <button class="primary">Enregistrer</button>
+    </form>
+
+    <div class="me" id="meBox" hidden>
+      <div><div class="hint">Connecté en tant que</div><div class="big" id="mePseudo"></div></div>
+      <p class="hint">Tes records sont sauvegardés en ligne et tes scores entrent au classement.</p>
+      <button class="ghost" id="logout">Se déconnecter</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Classement -->
+<dialog id="lbDlg">
+  <div class="dlg">
+    <div class="dlg-head"><h3 id="lbTitle">Classement</h3><button class="x" data-close aria-label="Fermer">✕</button></div>
+    <div class="lb-sel" id="lbSel"></div>
+    <ol class="lb" id="lbList"></ol>
+  </div>
+</dialog>
+
+<script src="config.js"></script>
+<script src="arcade.js"></script>
 <script>
-/* Pour ajouter un jeu : mets son fichier dans jeux/<dossier>/index.html, puis ajoute une ligne ici. */
+{
+/* =====================================================================
+   LISTE DES JEUX
+   Pour ajouter un jeu : mets son fichier dans jeux/<dossier>/index.html,
+   puis ajoute un objet ici. "classements" est optionnel.
+   ===================================================================== */
 const JEUX = [
   { titre: "Dérive", dossier: "derive", description: "Session de drift : enchaîne les virages et fais monter le score.",
-    controles: "Clavier · tactile", icone: "🏎️", couleur: "#f4b400", coverClass: "cover-derive" },
+    controles: "Clavier · tactile", icone: "🏎️", couleur: "#f4b400", coverClass: "cover-derive",
+    classements: {
+      modes: [
+        { id: "drift", nom: "Session drift", format: "points" },
+        { id: "time",  nom: "Contre-la-montre", format: "chrono", asc: true },
+        { id: "zones", nom: "Zones notées", format: "points" },
+        { id: "gym",   nom: "Gymkhana", format: "chrono", asc: true, sauf: ["mountain"] },
+      ],
+      pistes: [
+        { id: "zone", nom: "Zone industrielle" }, { id: "circuit", nom: "Circuit fermé" },
+        { id: "mountain", nom: "Route de montagne" }, { id: "port", nom: "Port de nuit" }, { id: "snow", nom: "Parking enneigé" },
+      ],
+    } },
+  { titre: "Croque-Néon", dossier: "croque-neon", description: "Labyrinthe arcade néon : croque toutes les pastilles et échappe aux 4 ennemis.",
+    controles: "Clavier · glisser au doigt", icone: "👾", couleur: "#ff4fd8", coverClass: "cover-neon",
+    classements: { modes: [{ id: "classique", nom: "Partie classique", format: "points" }] } },
+  { titre: "Valbrume", dossier: "valbrume", description: "Tower defense médiéval : pose tes tours et tiens le château pendant 20 vagues.",
+    controles: "Souris · tactile · clavier", icone: "🏰", couleur: "#5f8f6e", coverClass: "cover-valbrume",
+    classements: {
+      modes: [{ id: "score", nom: "Partie normale", format: "points" }, { id: "sansfin", nom: "Mode sans fin", format: "points" }],
+      pistes: [{ id: "plaine", nom: "Plaine" }, { id: "foret", nom: "Forêt" }, { id: "montagne", nom: "Montagne" }],
+    } },
   // { titre: "Mon prochain jeu", dossier: "mon-jeu", description: "…", controles: "Clavier", icone: "🎮", couleur: "#4db6ff" },
 ];
 
-const grid = document.getElementById("grid");
-for (const j of JEUX) {
-  const a = document.createElement("a");
-  a.className = "card";
-  a.href = `jeux/${j.dossier}/index.html`;
-  a.style.setProperty("--c", j.couleur || "var(--accent)");
-  a.innerHTML = `
-    <div class="cover ${j.coverClass || ""}" style="${j.coverClass ? "" : `--cover:${j.couleur}22`}"><div class="icon">${j.icone || "🎮"}</div></div>
-    <div class="body">
-      <h2></h2><p></p>
-      <div class="meta"><span class="ctrl"></span><span class="play">Jouer →</span></div>
-    </div>`;
-  a.querySelector("h2").textContent = j.titre;
-  a.querySelector("p").textContent = j.description;
-  a.querySelector(".ctrl").textContent = j.controles || "";
-  grid.appendChild(a);
-}
-const soon = document.createElement("div");
-soon.className = "card soon";
-soon.innerHTML = `<div class="cover"><div class="icon">➕</div></div><div class="body"><h2>Bientôt</h2><p>Le prochain jeu arrive ici.</p></div>`;
-grid.appendChild(soon);
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-/* --- Appli installable (PWA) --- */
-if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+/* ---------- Cartes ---------- */
+const grid = $("grid");
+grid.innerHTML = JEUX.map((j, i) => `
+  <div class="card" style="--c:${esc(j.couleur || "#f4b400")}">
+    <a class="card-link" href="jeux/${esc(j.dossier)}/index.html">
+      <div class="cover ${esc(j.coverClass || "")}" style="${j.coverClass ? "" : `--cover:${esc(j.couleur)}22`}"><div class="icon">${esc(j.icone || "🎮")}</div></div>
+      <div class="body"><h2>${esc(j.titre)}</h2><p>${esc(j.description)}</p><span class="ctrl">${esc(j.controles || "")}</span></div>
+    </a>
+    <div class="actions">
+      ${j.classements ? `<button class="lb-btn" data-lb="${i}" hidden>🏆 Classement</button>` : "<span></span>"}
+      <a class="play" href="jeux/${esc(j.dossier)}/index.html">Jouer →</a>
+    </div>
+  </div>`).join("") + `
+  <div class="card soon"><div class="cover"><div class="icon">➕</div></div><div class="body"><h2>Bientôt</h2><p>Le prochain jeu arrive ici.</p></div></div>`;
+
+/* ---------- Fenêtres ---------- */
+document.querySelectorAll("dialog").forEach((d) => {
+  d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
+});
+const busy = (form, on) => { form.querySelector(".primary").disabled = on; };
+const say = (el, text, kind) => { el.textContent = text || ""; el.className = "msg" + (kind ? " " + kind : ""); };
+
+/* ---------- Compte ---------- */
+const acctBtn = $("acctBtn"), authDlg = $("authDlg");
+function showTab(up) {
+  $("tabIn").setAttribute("aria-selected", String(!up)); $("tabUp").setAttribute("aria-selected", String(up));
+  $("fIn").hidden = up; $("fUp").hidden = !up;
 }
+$("tabIn").onclick = () => showTab(false);
+$("tabUp").onclick = () => showTab(true);
+
+function renderAccount() {
+  const u = Arcade.user();
+  acctBtn.hidden = !Arcade.enabled;
+  acctBtn.innerHTML = u ? `<span class="dot">${esc((Arcade.pseudo() || "?")[0].toUpperCase())}</span><span>${esc(Arcade.pseudo() || "Mon compte")}</span>` : "<span>Se connecter</span>";
+  $("authForms").hidden = !!u; $("meBox").hidden = !u;
+  $("authTitle").textContent = u ? "Mon compte" : "Connexion";
+  $("mePseudo").textContent = Arcade.pseudo() || "";
+  document.querySelectorAll("[data-lb]").forEach((b) => (b.hidden = !Arcade.enabled));
+}
+acctBtn.onclick = () => { $("fReset").hidden = true; renderAccount(); authDlg.showModal(); };
+
+$("fIn").addEventListener("submit", async (e) => {
+  e.preventDefault(); const f = e.target, m = $("mIn");
+  busy(f, true); say(m, "Connexion…");
+  const r = await Arcade.signIn(f.email.value.trim(), f.password.value);
+  busy(f, false);
+  if (r.error) return say(m, r.error, "err");
+  say(m, ""); f.reset(); authDlg.close();
+});
+$("fUp").addEventListener("submit", async (e) => {
+  e.preventDefault(); const f = e.target, m = $("mUp");
+  busy(f, true); say(m, "Création du compte…");
+  const r = await Arcade.signUp(f.email.value.trim(), f.password.value, f.pseudo.value.trim());
+  busy(f, false);
+  if (r.error) return say(m, r.error, "err");
+  f.reset();
+  if (r.needsConfirm) say(m, "Compte créé ! Clique sur le lien reçu par email pour l'activer.", "ok");
+  else { say(m, ""); authDlg.close(); }
+});
+$("forgot").onclick = async () => {
+  const f = $("fIn"), m = $("mIn"), email = f.email.value.trim();
+  if (!email) return say(m, "Écris ton email au-dessus, puis reclique ici.", "err");
+  const r = await Arcade.resetPassword(email);
+  say(m, r.error || "Si un compte existe, un email de réinitialisation vient d'être envoyé.", r.error ? "err" : "ok");
+};
+$("fReset").addEventListener("submit", async (e) => {
+  e.preventDefault(); const f = e.target, m = $("mReset");
+  busy(f, true);
+  const r = await Arcade.updatePassword(f.password.value);
+  busy(f, false);
+  if (r.error) return say(m, r.error, "err");
+  say(m, "Mot de passe modifié.", "ok"); f.reset();
+  setTimeout(() => { $("fReset").hidden = true; renderAccount(); }, 1200);
+});
+$("logout").onclick = async () => { await Arcade.signOut(); authDlg.close(); };
+
+Arcade.onChange(renderAccount);
+Arcade.ready.then(() => {
+  renderAccount();
+  // retour depuis l'email "mot de passe oublié"
+  if (/reset=1/.test(location.search) && Arcade.user()) {
+    $("authForms").hidden = true; $("meBox").hidden = true; $("fReset").hidden = false;
+    $("authTitle").textContent = "Nouveau mot de passe";
+    authDlg.showModal();
+    history.replaceState(null, "", location.pathname);
+  }
+});
+
+/* ---------- Classements ---------- */
+const lbDlg = $("lbDlg");
+const fmtPts = (v) => Math.round(v).toLocaleString("fr-FR") + " pts";
+const fmtChrono = (t) => {
+  const m = Math.floor(t / 60), s = Math.floor(t % 60), cs = Math.floor((t * 100) % 100);
+  return m + ":" + String(s).padStart(2, "0") + "," + String(cs).padStart(2, "0");
+};
+let lbGame = null;
+
+function openLb(i) {
+  lbGame = JEUX[i]; const c = lbGame.classements;
+  $("lbTitle").textContent = "Classement · " + lbGame.titre;
+  $("lbSel").innerHTML = `
+    <label>Mode<select id="lbMode">${c.modes.map((m) => `<option value="${esc(m.id)}">${esc(m.nom)}</option>`).join("")}</select></label>
+    ${c.pistes ? `<label>Piste<select id="lbTrack">${c.pistes.map((p) => `<option value="${esc(p.id)}">${esc(p.nom)}</option>`).join("")}</select></label>` : ""}`;
+  $("lbSel").style.gridTemplateColumns = c.pistes ? "" : "1fr";
+  $("lbMode").onchange = loadLb; if ($("lbTrack")) $("lbTrack").onchange = loadLb;
+  lbDlg.showModal(); loadLb();
+}
+async function loadLb() {
+  const c = lbGame.classements, mode = c.modes.find((m) => m.id === $("lbMode").value), track = $("lbTrack") ? $("lbTrack").value : null;
+  if ($("lbTrack")) [...$("lbTrack").options].forEach((o) => (o.disabled = (mode.sauf || []).includes(o.value)));
+  const list = $("lbList");
+  if ((mode.sauf || []).includes(track)) { list.innerHTML = `<li class="empty" style="display:block">Ce mode n'existe pas sur cette piste.</li>`; return; }
+  list.innerHTML = `<li class="empty" style="display:block">Chargement…</li>`;
+  const r = await Arcade.top(track ? `${lbGame.dossier}:${mode.id}:${track}` : `${lbGame.dossier}:${mode.id}`, { asc: !!mode.asc, limit: 20 });
+  if (r.error) { list.innerHTML = `<li class="empty" style="display:block">${esc(r.error)}</li>`; return; }
+  if (!r.rows.length) { list.innerHTML = `<li class="empty" style="display:block">Personne pour l'instant. À toi de jouer !</li>`; return; }
+  const me = Arcade.pseudo(), f = mode.format === "chrono" ? fmtChrono : fmtPts;
+  list.innerHTML = r.rows.map((row, k) => `
+    <li class="${row.pseudo === me ? "mine" : ""}"><span class="rk">${k + 1}</span><span class="nm">${esc(row.pseudo)}</span><span class="sc">${esc(f(row.best))}</span></li>`).join("");
+}
+grid.addEventListener("click", (e) => { const b = e.target.closest("[data-lb]"); if (b) openLb(+b.dataset.lb); });
+
+/* ---------- Appli installable (PWA) ---------- */
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
 const standalone = matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || navigator.standalone;
 let installEvt = null;
-const btn = document.getElementById("installBtn");
+const btn = $("installBtn");
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; btn.hidden = false; });
 btn.addEventListener("click", async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; btn.hidden = true; });
-if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent)) document.getElementById("iosHint").hidden = false;
+if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent)) $("iosHint").hidden = false;
+}
 </script>
 </body>
 </html>

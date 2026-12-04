@@ -2,8 +2,8 @@
 // Stratégie « réseau d'abord » : on prend toujours la version en ligne si possible
 // (donc tes mises à jour arrivent tout de suite), et on garde une copie en cache
 // pour pouvoir jouer sans réseau. Les nouveaux jeux sont gérés automatiquement.
-const CACHE = "arcade-v1";
-const BASE = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
+const CACHE = "arcade-v5";
+const BASE = ["./", "./index.html", "./config.js", "./arcade.js", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(BASE)).then(() => self.skipWaiting()));

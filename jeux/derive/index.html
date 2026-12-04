@@ -184,6 +184,8 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:1.9e
 .e-title{font-size:21px;color:var(--paint-2)}
 .e-score{display:block;font-size:132px;line-height:.92;margin-top:8px}
 .e-score.rec{color:var(--works)}
+.e-cloud{margin-top:10px;font-size:14px;color:var(--paint-2)}
+.e-cloud b{color:var(--works)}
 .e-rec{display:inline-block;margin-top:12px;padding:6px 11px 5px;background:var(--works);color:var(--ink-on-works);font:700 20px/1 var(--din-c);font-stretch:75%}
 .e-best{margin-top:12px;font-size:16px;color:var(--paint-2)}
 .e-best .num{font-size:20px;color:var(--paint);margin-left:.25em}
@@ -457,6 +459,7 @@ body.touch .m-foot{gap:14px}
     <span class="e-score num" id="eScore">0</span>
     <div class="e-rec hidden" id="eRec">Nouveau record</div>
     <div class="e-best" id="eBestLine">Record<span class="num" id="eBest">0</span></div>
+    <p class="e-cloud" id="eCloud" hidden></p>
     <dl class="e-stats" id="eStats"></dl>
     <div class="e-actions">
       <button class="btn primary" id="againBtn">Rejouer <kbd>Entrée</kbd></button>
@@ -465,6 +468,8 @@ body.touch .m-foot{gap:14px}
   </div>
 </section>
 
+<script src="../../config.js"></script>
+<script src="../../arcade.js"></script>
 <script>
 (() => {
 'use strict';
@@ -4143,6 +4148,46 @@ function loadRec() {
 }
 function saveRec() { try { localStorage.setItem(STORE, JSON.stringify(REC)); } catch (e) { /* stockage indisponible */ } }
 let REC = loadRec();
+
+// ---- Arcade : compte joueur, sauvegarde en ligne et classements ----
+// Sans compte, tout reste dans le navigateur comme avant.
+function mergeRec(a, b) {           // garde le meilleur des deux sauvegardes
+  const out = JSON.parse(JSON.stringify(a));
+  for (const [tr, r] of Object.entries((b && b.drift) || {})) {
+    const o = out.drift[tr] || (out.drift[tr] = { best: 0, cars: {} });
+    o.best = Math.max(o.best || 0, r.best || 0); o.cars = o.cars || {};
+    for (const [c, v] of Object.entries(r.cars || {})) o.cars[c] = Math.max(o.cars[c] || 0, v || 0);
+  }
+  for (const [tr, r] of Object.entries((b && b.time) || {})) {
+    const o = out.time[tr];
+    if (!o || r.total < o.total) out.time[tr] = { total: r.total, lap: Math.min(r.lap, o ? o.lap : 1e9) };
+    else if (r.lap < o.lap) o.lap = r.lap;
+  }
+  for (const [tr, v] of Object.entries((b && b.zones) || {})) out.zones[tr] = Math.max(out.zones[tr] || 0, v || 0);
+  for (const [tr, v] of Object.entries((b && b.gym) || {})) if (v && (!out.gym[tr] || v < out.gym[tr])) out.gym[tr] = v;
+  return out;
+}
+async function arcadeSync() {
+  if (!window.Arcade) return;
+  await Arcade.ready;
+  if (!Arcade.user()) return;
+  const cloud = await Arcade.load('derive');
+  if (cloud && cloud.rec) { REC = mergeRec(REC, cloud.rec); saveRec(); }
+  Arcade.save('derive', { rec: REC });
+  if (Game.state === 'menu' && typeof refreshMenu === 'function') refreshMenu();
+}
+function arcadeSend(mode, track, val) {
+  const el = $('eCloud');
+  if (!window.Arcade || !Arcade.enabled || val == null || mode === 'free') { el.hidden = true; return; }
+  el.hidden = false;
+  if (!Arcade.user()) { el.textContent = 'Connecte-toi sur l\'Arcade pour entrer au classement.'; return; }
+  Arcade.save('derive', { rec: REC });
+  el.textContent = 'Envoi au classement…';
+  Arcade.submitScore(`derive:${mode}:${track}`, val).then(r => {
+    el.innerHTML = r.ok ? 'Score envoyé au classement de <b></b>.' : 'Pas de réseau : le score sera envoyé plus tard.';
+    if (r.ok) el.querySelector('b').textContent = Arcade.pseudo();
+  });
+}
 function recOf(mode, track) {
   if (mode === 'drift') return (REC.drift[track] && REC.drift[track].best) || 0;
   if (mode === 'time') return (REC.time[track] && REC.time[track].total) || 0;
@@ -4394,17 +4439,17 @@ function finishRun() {
 function showEnd() {
   Game.state = 'end';
   const m = Game.mode, tr = Game.track, s = PLAYER.spec, T = TRACKS.find(t => t.id === tr);
-  let big = '', isRec = false, bestLbl = 'Record', bestVal = '—', stats = [];
+  let big = '', isRec = false, bestLbl = 'Record', bestVal = '—', stats = [], arcadeVal = null;
   const vmax = ['Vitesse max', Math.round(SC.maxSpeed) + ' km/h'], hits = ['Contacts', String(SC.hits)];
   if (m === 'drift') {
-    const score = Math.round(SC.total), R = REC.drift[tr] || (REC.drift[tr] = { best: 0, cars: {} }), prev = R.best;
+    const score = Math.round(SC.total); arcadeVal = score; const R = REC.drift[tr] || (REC.drift[tr] = { best: 0, cars: {} }), prev = R.best;
     isRec = score > prev && score > 0;
     if (score > (R.cars[s.id] || 0)) R.cars[s.id] = score;
     if (isRec) R.best = score;
     big = fmt(score); bestLbl = isRec && prev ? 'Ancien record' : 'Record'; bestVal = fmt(isRec && prev ? prev : R.best);
     stats = [['Plus long drift', fmt1(SC.longest) + ' s'], ['Meilleure chaîne', fmt(SC.bestChain)], ['Combo max', '×' + SC.maxMul], vmax, ['Temps en glisse', Math.round(SC.driftTime) + ' s'], hits];
   } else if (m === 'time') {
-    const total = RUN.t, best = Math.min(...RUN.laps), prev = REC.time[tr];
+    const total = RUN.t, best = Math.min(...RUN.laps), prev = REC.time[tr]; arcadeVal = total;
     isRec = !prev || total < prev.total;
     if (isRec) REC.time[tr] = { total, lap: Math.min(best, prev ? prev.lap : 1e9) };
     else if (best < prev.lap) prev.lap = best;
@@ -4413,19 +4458,20 @@ function showEnd() {
     if (RUN.laps.length > 1) stats.push(['Meilleur tour', fmtTime(best)]);
     stats.push(vmax, hits);
   } else if (m === 'zones') {
-    const total = RUN.zs.reduce((a, z) => a + z.score, 0), n = MAP.route.zones.length, prev = REC.zones[tr] || 0;
+    const total = RUN.zs.reduce((a, z) => a + z.score, 0), n = MAP.route.zones.length, prev = REC.zones[tr] || 0; arcadeVal = total;
     isRec = total > prev && total > 0;
     if (isRec) REC.zones[tr] = total;
     big = fmt(total) + ' / ' + n * 100; bestLbl = isRec && prev ? 'Ancien record' : 'Record'; bestVal = recText('zones', isRec && prev ? prev : REC.zones[tr] || 0);
     stats = MAP.route.zones.slice(0, 6).map((z, i) => { const r = RUN.zs[i]; return ['Zone ' + (i + 1) + (r ? `, ${Math.round(r.ang)}°` : ''), r ? r.score + ' / 100' : '—']; });
   } else if (m === 'gym') {
-    const total = RUN.t + RUN.pen, prev = REC.gym[tr] || 0;
+    const total = RUN.t + RUN.pen, prev = REC.gym[tr] || 0; arcadeVal = total;
     isRec = !prev || total < prev;
     if (isRec) REC.gym[tr] = total;
     big = fmtTime(total); bestLbl = isRec && prev ? 'Ancien record' : 'Record'; bestVal = fmtTime(isRec && prev ? prev : REC.gym[tr]);
     stats = [['Temps brut', fmtTime(RUN.t)], ['Pénalités', '+' + RUN.pen + ' s'], ['Plots touchés', String(RUN.coneHits)], vmax, hits, ['Voiture', s.name]];
   }
   saveRec();
+  arcadeSend(m, tr, arcadeVal);
   $('eTitle').textContent = `${modeOf(m).name}, ${T.name}, ${s.name}`;
   $('eScore').textContent = big;
   $('eScore').classList.toggle('rec', isRec);
@@ -4666,6 +4712,7 @@ function init() {
   requestAnimationFrame(t => { lastT = t; frame(t); });
 }
 init();
+arcadeSync();
 
 // accès de débogage depuis la console (window.__derive)
 window.__derive = {

@@ -1,0 +1,1219 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Croque-Néon</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, #080b24 0%, #000 72%);
+  }
+  canvas { display: block; outline: none; touch-action: none; }
+  /* barre Arcade : visible sur l'écran titre, en pause et en fin de partie */
+  #arcadeBar { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left));
+    display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 230px; font: 600 13px/1.35 system-ui, sans-serif; color: #c9cfff; z-index: 2; }
+  #arcadeBar[hidden] { display: none; }
+  #arcadeBar a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 999px;
+    border: 1px solid #ff4fd8; color: #fff; text-decoration: none; background: rgba(8, 11, 36, .85); }
+  #arcadeBar a:hover { background: #ff4fd8; color: #000; }
+  #arcadeMsg:empty { display: none; }
+  #arcadeMsg { padding: 6px 10px; border-radius: 8px; background: rgba(8, 11, 36, .85); }
+</style>
+</head>
+<body>
+<div id="arcadeBar"><a href="../../index.html">← Arcade</a><span id="arcadeMsg"></span></div>
+<canvas id="jeu" tabindex="0" aria-label="Croque-Néon, jeu de labyrinthe"></canvas>
+<script src="../../config.js"></script>
+<script src="../../arcade.js"></script>
+<script>
+'use strict';
+// =====================================================================
+//  CROQUE-NÉON — labyrinthe arcade néon (HTML + Canvas, sans dépendance)
+// =====================================================================
+
+// ---------- Labyrinthe ----------
+// Moitié gauche + colonne centrale ; la moitié droite est générée en miroir.
+// #  mur      .  pastille      o  super-pastille      (espace)  couloir vide
+// -  porte de la maison des ennemis      G  intérieur de la maison
+const HALF = [
+  '##############',
+  '#.............',
+  '#.###.#######.',
+  '#o###.#######.',
+  '#.###.#######.',
+  '#.............',
+  '#.###.###.####',
+  '#.###.###.####',
+  '#.....###....#',
+  '#####.###.##.#',
+  '#####.###.##.#',
+  '#####.###     ',
+  '#####.### ###-',
+  '#####.### #GGG',
+  '     .... #GGG',
+  '#####.### #GGG',
+  '#####.### ####',
+  '#####.###     ',
+  '#####.###.####',
+  '#####.###.####',
+  '#.....###....#',
+  '#.###.###.##.#',
+  '#.###.###.##.#',
+  '#o........... ',
+  '###.###.#####.',
+  '###.###.#####.',
+  '#.............',
+  '#.###########.',
+  '#.###########.',
+  '#.............',
+  '##############',
+];
+const MAZE = HALF.map(h => h + h.slice(0, -1).split('').reverse().join(''));
+const ROWS = MAZE.length;
+const COLS = MAZE[0].length;
+const TILE = 20;
+const HUD_TOP = 54;
+const HUD_BOTTOM = 42;
+const OY = HUD_TOP;
+const W = COLS * TILE;
+const H = HUD_TOP + ROWS * TILE + HUD_BOTTOM;
+
+const UP = 0, LEFT = 1, DOWN = 2, RIGHT = 3, NONE = -1;
+const DX = [0, -1, 0, 1];
+const DY = [-1, 0, 1, 0];
+const opp = d => (d < 0 ? NONE : (d + 2) % 4);
+
+const TUNNEL_ROWS = [];
+const POWER_POS = [];
+let DOOR = { x: 13, y: 12 };
+MAZE.forEach((row, r) => {
+  if (row[0] !== '#') TUNNEL_ROWS.push(r);
+  for (let c = 0; c < COLS; c++) {
+    if (row[c] === '-') DOOR = { x: c, y: r };
+    if (row[c] === 'o') POWER_POS.push([c, r]);
+  }
+});
+const HOME = { x: DOOR.x, y: DOOR.y - 1 };   // case juste devant la porte
+const HOUSE_Y = DOOR.y + 2;                  // ligne centrale de la maison
+const START = { x: DOOR.x, y: 23 };          // départ du joueur
+const MSG_Y = OY + (HOUSE_Y + 3.5) * TILE;   // couloir sous la maison (messages)
+
+// ---------- Réglages ----------
+const COL = {
+  wall: '#1c30ff', wallGlow: '#2f66ff', wallMid: '#4a6dff', wallCore: '#c6d3ff',
+  door: '#ff6bd6', pellet: '#ffe7c7', pelletGlow: '#ff9d57',
+  power: '#fff1fb', powerGlow: '#ff4fd8', hero: '#b6ff2e',
+  label: '#ff4fd8', dim: '#7d88d8', fright: '#2433ff', frightGlow: '#4a5bff',
+};
+const ENEMIES = [
+  { name: 'LE CHASSEUR', desc: 'TE POURSUIT SANS RELÂCHE', color: '#ff2d55', corner: { x: COLS - 3, y: -3 } },
+  { name: "L'EMBUSQUEUR", desc: 'VISE QUELQUES CASES DEVANT TOI', color: '#b84dff', corner: { x: 2, y: -3 } },
+  { name: "L'IMPRÉVISIBLE", desc: 'ALTERNE TRAQUE ET HASARD', color: '#ff9a1f', corner: { x: COLS - 1, y: ROWS + 1 } },
+  { name: 'LE TIMIDE', desc: 'APPROCHE DE LOIN, FUIT DE PRÈS', color: '#29e7ff', corner: { x: 0, y: ROWS + 1 } },
+];
+const BASE_SPEED = 9.5;   // cases par seconde à 100 %
+const MAX_STEP = 1 / 120; // pas de simulation maximum
+const TURN_TOL = 0.22;    // tolérance de virage (fraction de case)
+const EAT_FREEZE = 0.7, DEATH_FREEZE = 0.7, DEATH_END = 2.5, LEVEL_HIDE = 0.8, LEVEL_END = 2.6;
+
+function levelParams(level) {
+  const L = level - 1;
+  return {
+    hero: BASE_SPEED * Math.min(1, 0.80 + 0.05 * L),
+    heroFright: BASE_SPEED * Math.min(1, 0.90 + 0.03 * L),
+    ghost: BASE_SPEED * Math.min(0.97, 0.75 + 0.045 * L),
+    fright: BASE_SPEED * Math.min(0.62, 0.50 + 0.03 * L),
+    tunnel: BASE_SPEED * Math.min(0.55, 0.40 + 0.03 * L),
+    eyes: BASE_SPEED * 1.7,
+    house: 3.6,
+    frightTime: Math.max(1, 6.5 - 0.75 * L),
+    release: [0, 0.6, 4, 8].map(t => t * Math.max(0.3, 1 - 0.14 * L)),
+    elroyDots: Math.min(45, 18 + 4 * L),
+    schedule: L === 0 ? [7, 20, 7, 20, 5, 20, 5, Infinity]          // dispersion / chasse
+      : L < 4 ? [6, 22, 6, 24, 4, 30, 3, Infinity]
+        : [4, 25, 4, 30, 3, 40, 2, Infinity],
+  };
+}
+
+// ---------- Meilleur score ----------
+const RECORD_KEY = 'croque-neon-record';
+function loadRecord() {
+  try {
+    const v = parseInt(window.localStorage.getItem(RECORD_KEY), 10);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  } catch (e) { return 0; }
+}
+function saveRecord(v) {
+  try { window.localStorage.setItem(RECORD_KEY, String(v)); } catch (e) { /* stockage indisponible */ }
+}
+
+// ---------- Arcade : compte, sauvegarde du record, classement ----------
+function arcadeMsg(t) { const el = document.getElementById('arcadeMsg'); if (el) el.textContent = t || ''; }
+function arcadeSend(score) {
+  if (!window.Arcade || !Arcade.enabled || score <= 0) return;
+  if (!Arcade.user()) { arcadeMsg("Connecte-toi sur l'Arcade pour entrer au classement"); return; }
+  Arcade.save('croque-neon', { record: game.record });
+  arcadeMsg('Envoi du score…');
+  Arcade.submitScore('croque-neon:classique', score).then(r => {
+    arcadeMsg(r.ok ? 'Score envoyé au classement de ' + Arcade.pseudo() : 'Pas de réseau : envoi plus tard');
+  });
+}
+async function arcadeSync() {
+  if (!window.Arcade) return;
+  await Arcade.ready;
+  if (!Arcade.user()) return;
+  const cloud = await Arcade.load('croque-neon');
+  const best = Math.max(game.record, (cloud && cloud.record) || 0);
+  if (best > game.record) { game.record = best; saveRecord(best); }
+  Arcade.save('croque-neon', { record: game.record });
+}
+
+// ---------- État ----------
+const game = {
+  state: 'title', timer: 0, time: 0, paused: false,
+  score: 0, record: loadRecord(), newRecord: false, lives: 3, level: 1, P: levelParams(1),
+  pelletsLeft: 0, frightTimer: 0, combo: 0, modeIndex: 0, modeTimer: 0, lifeTime: 0, popup: null,
+};
+const hero = { x: START.x, y: START.y, dir: LEFT, next: NONE, face: LEFT, moving: false, anim: 0 };
+const ghosts = ENEMIES.map((e, i) => ({
+  type: i, x: 0, y: 0, dir: NONE, look: LEFT, state: 'house', phase: 0, frightened: false,
+  reverse: false, hidden: false, releaseAt: 0, bob: 0, randomMode: false, subTimer: 4,
+}));
+let pellets = [];
+
+// ---------- Grille ----------
+function tileAt(c, r) {
+  if (r < 0 || r >= ROWS) return '#';
+  if (c < 0 || c >= COLS) return TUNNEL_ROWS.includes(r) && c >= -2 && c <= COLS + 1 ? ' ' : '#';
+  return MAZE[r][c];
+}
+function walkable(c, r) {
+  const t = tileAt(c, r);
+  return t !== '#' && t !== '-' && t !== 'G';
+}
+// Distance (en cases) jusqu'à la porte, pour ramener les yeux des ennemis mangés.
+const homeDist = (() => {
+  const d = MAZE.map(row => Array.from(row, () => Infinity));
+  const q = [[HOME.x, HOME.y]];
+  d[HOME.y][HOME.x] = 0;
+  for (let i = 0; i < q.length; i++) {
+    const [c, r] = q[i];
+    for (let k = 0; k < 4; k++) {
+      const nc = c + DX[k], nr = r + DY[k];
+      if (nc < 0 || nc >= COLS || !walkable(nc, nr) || d[nr][nc] !== Infinity) continue;
+      d[nr][nc] = d[r][c] + 1;
+      q.push([nc, nr]);
+    }
+  }
+  return d;
+})();
+
+function freshPellets() {
+  return MAZE.map(row => Array.from(row, ch => (ch === '.' ? 1 : ch === 'o' ? 2 : 0)));
+}
+function resetPellets() {
+  pellets = freshPellets();
+  game.pelletsLeft = pellets.reduce((n, row) => n + row.filter(v => v > 0).length, 0);
+  buildPelletLayer();
+}
+function resetActors() {
+  Object.assign(hero, { x: START.x, y: START.y, dir: LEFT, next: NONE, face: LEFT, moving: false, anim: 0 });
+  const slotX = [HOME.x, HOME.x, HOME.x - 2, HOME.x + 2];
+  ghosts.forEach((g, i) => {
+    Object.assign(g, {
+      frightened: false, reverse: false, hidden: false, phase: 0, bob: i * 0.9,
+      randomMode: false, subTimer: 3 + i, releaseAt: game.P.release[i],
+    });
+    if (i === 0) Object.assign(g, { state: 'active', x: HOME.x, y: HOME.y, dir: LEFT, look: LEFT });
+    else Object.assign(g, { state: 'house', x: slotX[i], y: HOUSE_Y, dir: NONE, look: UP });
+  });
+  Object.assign(game, { frightTimer: 0, combo: 0, modeIndex: 0, modeTimer: 0, lifeTime: 0, popup: null });
+}
+
+// ---------- Déplacement sur la grille ----------
+// Les centres de case sont aux coordonnées entières. Une entité ne change de direction
+// qu'au centre d'une case, après avoir vérifié que la case suivante est praticable :
+// elle ne peut donc jamais entrer dans un mur.
+function advance(e, dist, decide) {
+  for (let guard = 0; dist > 1e-9 && guard < 16; guard++) {
+    const rx = Math.round(e.x), ry = Math.round(e.y);
+    if (Math.abs(e.x - rx) < 1e-6 && Math.abs(e.y - ry) < 1e-6) {
+      e.x = rx; e.y = ry;
+      if (e.x <= -2 && e.dir === LEFT) e.x = COLS + 1;        // tunnel : sortie à gauche
+      else if (e.x >= COLS + 1 && e.dir === RIGHT) e.x = -2;  // tunnel : sortie à droite
+      decide(e);
+      if (e.dir === NONE) return;
+      if (!walkable(e.x + DX[e.dir], e.y + DY[e.dir])) { e.dir = NONE; return; }
+    } else if (e.dir === NONE) return;
+    if (DX[e.dir] !== 0) {
+      const s = DX[e.dir];
+      const target = s > 0 ? Math.floor(e.x) + 1 : Math.ceil(e.x) - 1;
+      const gap = Math.abs(target - e.x);
+      if (dist >= gap) { e.x = target; dist -= gap; } else { e.x += s * dist; dist = 0; }
+    } else {
+      const s = DY[e.dir];
+      const target = s > 0 ? Math.floor(e.y) + 1 : Math.ceil(e.y) - 1;
+      const gap = Math.abs(target - e.y);
+      if (dist >= gap) { e.y = target; dist -= gap; } else { e.y += s * dist; dist = 0; }
+    }
+  }
+}
+function approach(o, key, target, d) {
+  const diff = target - o[key];
+  if (Math.abs(diff) <= d) { o[key] = target; return d - Math.abs(diff); }
+  o[key] += Math.sign(diff) * d;
+  return 0;
+}
+
+// ---------- Joueur ----------
+function heroDecide(p) {
+  if (p.next !== NONE && walkable(p.x + DX[p.next], p.y + DY[p.next])) p.dir = p.next;
+  if (p.dir !== NONE && !walkable(p.x + DX[p.dir], p.y + DY[p.dir])) p.dir = NONE;
+}
+function updateHero(dt) {
+  const p = hero;
+  if (p.next !== NONE && p.dir !== NONE && p.next !== p.dir) {
+    if (p.next === opp(p.dir)) {
+      p.dir = p.next;                                   // demi-tour immédiat
+    } else {                                            // virage anticipé / tardif
+      const horiz = DX[p.dir] !== 0;
+      const pos = horiz ? p.x : p.y;
+      const n = Math.round(pos);
+      if (pos !== n && Math.abs(pos - n) <= TURN_TOL) {
+        const cx = horiz ? n : p.x, cy = horiz ? p.y : n;
+        if (walkable(cx + DX[p.next], cy + DY[p.next])) { p.x = cx; p.y = cy; p.dir = p.next; }
+      }
+    }
+  }
+  advance(p, (game.frightTimer > 0 ? game.P.heroFright : game.P.hero) * dt, heroDecide);
+  p.moving = p.dir !== NONE;
+  if (p.moving) { p.face = p.dir; p.anim += dt; }
+}
+function eatPellet() {
+  const c = Math.round(hero.x), r = Math.round(hero.y);
+  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
+  const v = pellets[r][c];
+  if (!v) return;
+  pellets[r][c] = 0;
+  game.pelletsLeft--;
+  if (v === 1) { game.score += 10; clearPellet(c, r); Snd.chomp(); }
+  else { game.score += 50; startFright(); Snd.power(); }
+  if (game.pelletsLeft <= 0) { game.state = 'levelDone'; game.timer = 0; Snd.level(); }
+}
+function startFright() {
+  game.frightTimer = game.P.frightTime;
+  game.combo = 0;
+  for (const g of ghosts) {
+    if (g.state === 'eyes' || g.state === 'entering') continue;
+    g.frightened = true;
+    if (g.state === 'active') g.reverse = true;
+  }
+}
+
+// ---------- Ennemis ----------
+const isChase = () => game.modeIndex % 2 === 1;
+function inTunnel(g) {
+  return TUNNEL_ROWS.includes(Math.round(g.y)) && (g.x < 5 || g.x > COLS - 6);
+}
+function ghostTarget(g) {
+  if (!isChase()) return ENEMIES[g.type].corner;            // dispersion : retour au coin
+  const px = Math.round(hero.x), py = Math.round(hero.y);
+  if (g.type === 1) return { x: px + DX[hero.face] * 4, y: py + DY[hero.face] * 4 };  // embusqueur
+  if (g.type === 3) {                                       // timide
+    const dx = g.x - px, dy = g.y - py, d2 = dx * dx + dy * dy;
+    if (d2 > 64) return { x: px, y: py };                   // loin : il approche
+    if (d2 === 0) return ENEMIES[3].corner;
+    const k = 10 / Math.sqrt(d2);                           // trop près : il fuit
+    return { x: g.x + dx * k, y: g.y + dy * k };
+  }
+  return { x: px, y: py };                                  // chasseur / imprévisible
+}
+function ghostDecide(g) {
+  const cx = g.x, cy = g.y;
+  if (g.state === 'eyes') {                                 // retour à la maison (plus court chemin)
+    if (cx === HOME.x && cy === HOME.y) { g.state = 'entering'; g.dir = NONE; return; }
+    if (cx < 0) { g.dir = RIGHT; return; }
+    if (cx > COLS - 1) { g.dir = LEFT; return; }
+    let best = g.dir, bestD = Infinity;
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + DX[d], ny = cy + DY[d];
+      if (nx < 0 || nx >= COLS || !walkable(nx, ny)) continue;
+      if (homeDist[ny][nx] < bestD) { bestD = homeDist[ny][nx]; best = d; }
+    }
+    g.dir = best;
+    return;
+  }
+  const rev = opp(g.dir);
+  const opts = [];
+  for (let d = 0; d < 4; d++) if (d !== rev && walkable(cx + DX[d], cy + DY[d])) opts.push(d);
+  if (!opts.length) { g.dir = rev !== NONE && walkable(cx + DX[rev], cy + DY[rev]) ? rev : NONE; return; }
+  if (opts.length === 1) { g.dir = opts[0]; return; }
+  if (g.frightened || (g.type === 2 && g.randomMode && isChase())) {
+    g.dir = opts[Math.floor(Math.random() * opts.length)];
+    return;
+  }
+  const tg = ghostTarget(g);
+  let best = opts[0], bestD = Infinity;
+  for (const d of opts) {
+    const dx = cx + DX[d] - tg.x, dy = cy + DY[d] - tg.y;
+    const dd = dx * dx + dy * dy;
+    if (dd < bestD) { bestD = dd; best = d; }
+  }
+  g.dir = best;
+}
+function moveLeaving(g, dt) {
+  let d = game.P.house * dt;
+  if (g.phase === 0) {
+    g.look = g.y < HOUSE_Y ? DOWN : UP;
+    d = approach(g, 'y', HOUSE_Y, d);
+    if (g.y === HOUSE_Y) g.phase = 1;
+  }
+  if (g.phase === 1 && d > 0) {
+    if (g.x !== HOME.x) g.look = g.x < HOME.x ? RIGHT : LEFT;
+    d = approach(g, 'x', HOME.x, d);
+    if (g.x === HOME.x) g.phase = 2;
+  }
+  if (g.phase === 2 && d > 0) {
+    g.look = UP; g.dir = UP;
+    approach(g, 'y', HOME.y, d);
+    if (g.y === HOME.y) {
+      g.state = 'active';
+      g.dir = Math.random() < 0.5 ? LEFT : RIGHT;
+      g.look = g.dir;
+    }
+  }
+}
+function moveEntering(g, dt) {
+  g.look = DOWN;
+  approach(g, 'y', HOUSE_Y, game.P.eyes * 0.5 * dt);
+  if (g.y === HOUSE_Y) { g.state = 'leaving'; g.phase = 2; g.frightened = false; }
+}
+function updateGhost(g, dt) {
+  if (g.type === 2) {                                       // l'imprévisible change d'humeur
+    g.subTimer -= dt;
+    if (g.subTimer <= 0) {
+      g.randomMode = !g.randomMode;
+      g.subTimer = g.randomMode ? 2 + Math.random() * 2 : 3 + Math.random() * 3;
+    }
+  }
+  switch (g.state) {
+    case 'house':
+      g.bob += dt;
+      g.y = HOUSE_Y + Math.sin(g.bob * 3.2) * 0.35;
+      g.look = Math.cos(g.bob * 3.2) > 0 ? DOWN : UP;
+      if (game.lifeTime >= g.releaseAt) { g.state = 'leaving'; g.phase = 0; }
+      break;
+    case 'leaving': moveLeaving(g, dt); break;
+    case 'entering': moveEntering(g, dt); break;
+    default: {
+      if (g.reverse) {
+        g.reverse = false;
+        if (g.state === 'active' && g.dir !== NONE) g.dir = opp(g.dir);
+      }
+      const P = game.P;
+      let sp;
+      if (g.state === 'eyes') sp = P.eyes;
+      else if (inTunnel(g)) sp = P.tunnel;
+      else if (g.frightened) sp = P.fright;
+      else sp = P.ghost * (g.type === 0 && game.pelletsLeft <= P.elroyDots ? 1.06 : 1);
+      advance(g, sp * dt, ghostDecide);
+      if (g.dir !== NONE) g.look = g.dir;
+    }
+  }
+}
+
+// ---------- Collisions & règles ----------
+function checkCollisions() {
+  for (const g of ghosts) {
+    const live = g.state === 'active' || (g.state === 'leaving' && g.phase === 2 && g.y < HOME.y + 1.5);
+    if (!live) continue;
+    const dx = g.x - hero.x, dy = g.y - hero.y;
+    if (dx * dx + dy * dy > 0.36) continue;
+    if (g.frightened) eatGhost(g);
+    else { game.state = 'dying'; game.timer = 0; Snd.death(); }
+    return;
+  }
+}
+function eatGhost(g) {
+  const pts = 200 << game.combo;                            // 200, 400, 800, 1600
+  game.combo = Math.min(game.combo + 1, 3);
+  game.score += pts;
+  g.frightened = false;
+  g.state = 'eyes';
+  g.hidden = true;
+  game.popup = { x: g.x, y: g.y, text: String(pts) };
+  game.state = 'eat';
+  game.timer = EAT_FREEZE;
+  Snd.eat();
+}
+function updatePlaying(dt) {
+  const P = game.P;
+  game.lifeTime += dt;
+  if (game.frightTimer > 0) {
+    game.frightTimer -= dt;
+    if (game.frightTimer <= 0) { game.frightTimer = 0; ghosts.forEach(g => { g.frightened = false; }); }
+  } else if (game.modeIndex < P.schedule.length - 1) {
+    game.modeTimer += dt;
+    if (game.modeTimer >= P.schedule[game.modeIndex]) {    // dispersion <-> chasse
+      game.modeTimer = 0;
+      game.modeIndex++;
+      ghosts.forEach(g => { if (g.state === 'active') g.reverse = true; });
+    }
+  }
+  updateHero(dt);
+  eatPellet();
+  if (game.state !== 'playing') return;
+  for (const g of ghosts) updateGhost(g, dt);
+  checkCollisions();
+}
+function update(dt) {
+  game.time += dt;
+  switch (game.state) {
+    case 'ready':
+      game.timer -= dt;
+      if (game.timer <= 0) game.state = 'playing';
+      break;
+    case 'playing': updatePlaying(dt); break;
+    case 'eat':
+      game.timer -= dt;
+      if (game.timer <= 0) {
+        game.state = 'playing';
+        game.popup = null;
+        ghosts.forEach(g => { g.hidden = false; });
+      }
+      break;
+    case 'dying':
+      game.timer += dt;
+      if (game.timer >= DEATH_END) afterDeath();
+      break;
+    case 'levelDone':
+      game.timer += dt;
+      if (game.timer >= LEVEL_END) nextLevel();
+      break;
+    case 'gameover': game.timer += dt; break;
+    default: break;
+  }
+}
+function afterDeath() {
+  game.lives--;
+  if (game.lives <= 0) { gameOver(); return; }
+  resetActors();
+  game.state = 'ready';
+  game.timer = 1.6;
+}
+function gameOver() {
+  game.state = 'gameover';
+  game.timer = 0;
+  game.paused = false;
+  game.newRecord = game.score > game.record;
+  if (game.newRecord) { game.record = game.score; saveRecord(game.record); }
+  arcadeSend(game.score);
+}
+function nextLevel() {
+  game.level++;
+  game.P = levelParams(game.level);
+  resetPellets();
+  resetActors();
+  game.state = 'ready';
+  game.timer = 1.8;
+}
+function newGame() {
+  Object.assign(game, { score: 0, lives: 3, level: 1, P: levelParams(1), newRecord: false, paused: false });
+  resetPellets();
+  resetActors();
+  game.state = 'ready';
+  game.timer = 2.2;
+  Snd.start();
+}
+
+// ---------- Son (Web Audio, facultatif) ----------
+const Snd = {
+  ac: null, muted: false, alt: false,
+  unlock() {
+    try {
+      if (!this.ac) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ac = new AC();
+      }
+      if (this.ac.state === 'suspended') this.ac.resume();
+    } catch (e) { this.ac = null; }
+  },
+  tone(f1, f2, dur, type, vol, delay) {
+    if (this.muted || !this.ac) return;
+    try {
+      const t0 = this.ac.currentTime + (delay || 0);
+      const o = this.ac.createOscillator();
+      const g = this.ac.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f1, t0);
+      if (f2 !== f1) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+      g.gain.setValueAtTime(vol, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g);
+      g.connect(this.ac.destination);
+      o.start(t0);
+      o.stop(t0 + dur + 0.05);
+    } catch (e) { /* audio indisponible */ }
+  },
+  chomp() { this.alt = !this.alt; this.tone(this.alt ? 520 : 390, this.alt ? 390 : 520, 0.07, 'triangle', 0.07); },
+  power() { this.tone(260, 1040, 0.35, 'square', 0.035); },
+  eat() { this.tone(200, 1600, 0.28, 'square', 0.04); this.tone(1000, 2000, 0.14, 'triangle', 0.05, 0.12); },
+  death() { [700, 600, 510, 430, 360, 290, 220].forEach((f, i) => this.tone(f, f * 0.8, 0.15, 'sawtooth', 0.035, 0.6 + i * 0.14)); },
+  level() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, 0.12, 'square', 0.035, i * 0.1)); },
+  start() { [392, 523, 659, 523, 784, 659, 1047].forEach((f, i) => this.tone(f, f, 0.12, 'square', 0.03, i * 0.15)); },
+};
+
+// ---------- Police pixel maison (5×7) ----------
+const GLYPHS = {
+  A: '01110,10001,10001,11111,10001,10001,10001', B: '11110,10001,10001,11110,10001,10001,11110',
+  C: '01110,10001,10000,10000,10000,10001,01110', D: '11110,10001,10001,10001,10001,10001,11110',
+  E: '11111,10000,10000,11110,10000,10000,11111', F: '11111,10000,10000,11110,10000,10000,10000',
+  G: '01110,10001,10000,10111,10001,10001,01111', H: '10001,10001,10001,11111,10001,10001,10001',
+  I: '01110,00100,00100,00100,00100,00100,01110', J: '00111,00010,00010,00010,00010,10010,01100',
+  K: '10001,10010,10100,11000,10100,10010,10001', L: '10000,10000,10000,10000,10000,10000,11111',
+  M: '10001,11011,10101,10101,10001,10001,10001', N: '10001,10001,11001,10101,10011,10001,10001',
+  O: '01110,10001,10001,10001,10001,10001,01110', P: '11110,10001,10001,11110,10000,10000,10000',
+  Q: '01110,10001,10001,10001,10101,10010,01101', R: '11110,10001,10001,11110,10100,10010,10001',
+  S: '01111,10000,10000,01110,00001,00001,11110', T: '11111,00100,00100,00100,00100,00100,00100',
+  U: '10001,10001,10001,10001,10001,10001,01110', V: '10001,10001,10001,10001,10001,01010,00100',
+  W: '10001,10001,10001,10101,10101,10101,01010', X: '10001,10001,01010,00100,01010,10001,10001',
+  Y: '10001,10001,01010,00100,00100,00100,00100', Z: '11111,00001,00010,00100,01000,10000,11111',
+  0: '01110,10001,10011,10101,11001,10001,01110', 1: '00100,01100,00100,00100,00100,00100,01110',
+  2: '01110,10001,00001,00010,00100,01000,11111', 3: '11111,00010,00100,00010,00001,10001,01110',
+  4: '00010,00110,01010,10010,11111,00010,00010', 5: '11111,10000,11110,00001,00001,10001,01110',
+  6: '00110,01000,10000,11110,10001,10001,01110', 7: '11111,00001,00010,00100,01000,01000,01000',
+  8: '01110,10001,10001,01110,10001,10001,01110', 9: '01110,10001,10001,01111,00001,00010,01100',
+  '-': '000,000,000,111,000,000,000', '+': '00000,00100,00100,11111,00100,00100,00000',
+  '/': '00001,00001,00010,00100,01000,10000,10000', '?': '01110,10001,00001,00010,00100,00000,00100',
+  "'": '01,01,10,00,00,00,00', '!': '1,1,1,1,1,0,1', '.': '00,00,00,00,00,11,11',
+  ':': '00,11,11,00,11,11,00', ',': '00,00,00,00,11,01,10',
+};
+const ACCENTED = {
+  'É': ['E', '00010,00100'], 'È': ['E', '01000,00100'], 'Ê': ['E', '00100,01010'], 'Ë': ['E', '01010'],
+  'À': ['A', '01000,00100'], 'Â': ['A', '00100,01010'], 'Î': ['I', '00100,01010'], 'Ï': ['I', '01010'],
+  'Ô': ['O', '00100,01010'], 'Ù': ['U', '01000,00100'], 'Û': ['U', '00100,01010'], 'Ç': ['C', ''],
+};
+const ALIAS = { '’': "'", '‘': "'", '–': '-', '—': '-', '·': '.' };
+const textCache = new Map();
+function textShape(str) {
+  let s = textCache.get(str);
+  if (s) return s;
+  const path = new Path2D();
+  let x = 0;
+  for (let ch of String(str).toUpperCase()) {
+    ch = ALIAS[ch] || ch;
+    let accent = '';
+    if (ACCENTED[ch]) { accent = ACCENTED[ch][1]; ch = ACCENTED[ch][0]; }
+    const glyph = GLYPHS[ch];
+    if (!glyph) { x += 5; continue; }                       // espace / caractère inconnu
+    const rows = glyph.split(',');
+    const gw = rows[0].length;
+    rows.forEach((row, ry) => {
+      for (let rx = 0; rx < gw; rx++) if (row[rx] === '1') path.rect(x + rx, ry, 1.04, 1.04);
+    });
+    if (accent) accent.split(',').forEach((row, ry) => {
+      for (let rx = 0; rx < row.length; rx++) if (row[rx] === '1') path.rect(x + rx, ry - 3, 1.04, 1.04);
+    });
+    x += gw + 1;
+  }
+  s = { path, w: Math.max(0, x - 1) };
+  if (textCache.size > 400) textCache.clear();
+  textCache.set(str, s);
+  return s;
+}
+function textWidth(str, size) { return textShape(str).w * size; }
+function drawText(str, x, y, o) {
+  const size = o.size || 2;
+  const s = textShape(str);
+  const w = s.w * size;
+  const x0 = o.align === 'center' ? x - w / 2 : o.align === 'right' ? x - w : x;
+  ctx.save();
+  ctx.translate(x0, y);
+  ctx.scale(size, size);
+  ctx.fillStyle = o.color || '#fff';
+  if (o.glow) { ctx.shadowColor = o.glowColor || o.color || '#fff'; ctx.shadowBlur = o.glow * RS; }
+  ctx.fill(s.path);
+  ctx.restore();
+}
+
+// ---------- Rendu : calques statiques ----------
+const canvas = document.getElementById('jeu');
+const ctx = canvas.getContext('2d');
+let RS = 1;
+let wallLayer = null, wallFlashLayer = null, pelletLayer = null, pctx = null, fxLayer = null;
+
+function makeLayer() {
+  const c = document.createElement('canvas');
+  c.width = canvas.width;
+  c.height = canvas.height;
+  return c;
+}
+// Tracé des murs : on relie les centres des cases-murs qui bordent un couloir,
+// avec des coins arrondis -> tubes néon continus.
+const WALL_PATH = (() => {
+  const isW = (c, r) => tileAt(c, r) === '#';
+  const nodes = new Map();
+  const node = (c, r) => {
+    const k = c + ',' + r;
+    if (!nodes.has(k)) nodes.set(k, { c, r, d: [false, false, false, false] });
+    return nodes.get(k);
+  };
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = -1; c < COLS; c++) {
+      if (isW(c, r) && isW(c + 1, r) &&
+        (!isW(c, r - 1) || !isW(c + 1, r - 1) || !isW(c, r + 1) || !isW(c + 1, r + 1))) {
+        node(c, r).d[RIGHT] = true;
+        node(c + 1, r).d[LEFT] = true;
+      }
+    }
+  }
+  for (let r = 0; r < ROWS - 1; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (isW(c, r) && isW(c, r + 1) &&
+        (!isW(c - 1, r) || !isW(c - 1, r + 1) || !isW(c + 1, r) || !isW(c + 1, r + 1))) {
+        node(c, r).d[DOWN] = true;
+        node(c, r + 1).d[UP] = true;
+      }
+    }
+  }
+  const path = new Path2D();
+  const half = TILE / 2;
+  for (const n of nodes.values()) {
+    const px = (n.c + 0.5) * TILE, py = OY + (n.r + 0.5) * TILE;
+    const ds = [0, 1, 2, 3].filter(k => n.d[k]);
+    if (ds.length === 2 && (ds[0] + ds[1]) % 2 === 1) {     // coin : arrondi
+      path.moveTo(px + DX[ds[0]] * half, py + DY[ds[0]] * half);
+      path.quadraticCurveTo(px, py, px + DX[ds[1]] * half, py + DY[ds[1]] * half);
+    } else {
+      for (const k of ds) { path.moveTo(px, py); path.lineTo(px + DX[k] * half, py + DY[k] * half); }
+    }
+  }
+  return path;
+})();
+
+function buildWallLayer(flash) {
+  const cv = makeLayer();
+  const c = cv.getContext('2d');
+  c.setTransform(RS, 0, 0, RS, 0, 0);
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  c.strokeStyle = flash ? '#dfe6ff' : COL.wall;
+  c.shadowColor = flash ? '#ffffff' : COL.wallGlow;
+  c.shadowBlur = 16 * RS;
+  c.lineWidth = TILE * 0.34;
+  c.stroke(WALL_PATH);
+  c.stroke(WALL_PATH);
+  c.shadowBlur = 0;
+  c.strokeStyle = flash ? '#ffffff' : COL.wallMid;
+  c.lineWidth = TILE * 0.17;
+  c.stroke(WALL_PATH);
+  c.strokeStyle = flash ? '#ffffff' : COL.wallCore;
+  c.lineWidth = TILE * 0.06;
+  c.stroke(WALL_PATH);
+  // porte de la maison
+  const dx = (DOOR.x + 0.5) * TILE, dy = OY + (DOOR.y + 0.5) * TILE;
+  c.strokeStyle = COL.door;
+  c.shadowColor = COL.door;
+  c.shadowBlur = 10 * RS;
+  c.lineWidth = TILE * 0.16;
+  c.lineCap = 'butt';
+  c.beginPath();
+  c.moveTo(dx - 13, dy);
+  c.lineTo(dx + 13, dy);
+  c.stroke();
+  return cv;
+}
+function buildPelletLayer() {
+  pelletLayer = makeLayer();
+  pctx = pelletLayer.getContext('2d');
+  pctx.setTransform(RS, 0, 0, RS, 0, 0);
+  pctx.fillStyle = COL.pellet;
+  pctx.shadowColor = COL.pelletGlow;
+  pctx.shadowBlur = 5 * RS;
+  pctx.beginPath();
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (pellets[r] && pellets[r][c] === 1) pctx.rect((c + 0.5) * TILE - 2, OY + (r + 0.5) * TILE - 2, 4, 4);
+    }
+  }
+  pctx.fill();
+}
+function clearPellet(c, r) {
+  if (pctx) pctx.clearRect(c * TILE, OY + r * TILE, TILE, TILE);
+}
+function buildFxLayer() {                                   // lignes de balayage + vignettage
+  fxLayer = makeLayer();
+  const c = fxLayer.getContext('2d');
+  const w = fxLayer.width, h = fxLayer.height;
+  const step = Math.max(2, Math.round(3 * RS));
+  c.fillStyle = 'rgba(0, 0, 0, 0.18)';
+  for (let y = 0; y < h; y += step) c.fillRect(0, y, w, Math.max(1, Math.round(step / 3)));
+  const g = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0.5)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, w, h);
+}
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H) || 1;
+  const cw = Math.max(1, Math.floor(W * s)), ch = Math.max(1, Math.floor(H * s));
+  canvas.style.width = cw + 'px';
+  canvas.style.height = ch + 'px';
+  canvas.width = Math.max(1, Math.round(cw * dpr));
+  canvas.height = Math.max(1, Math.round(ch * dpr));
+  RS = canvas.width / W;
+  wallLayer = buildWallLayer(false);
+  wallFlashLayer = buildWallLayer(true);
+  buildPelletLayer();
+  buildFxLayer();
+}
+
+// ---------- Rendu : outils ----------
+function glow(color, blur) { ctx.shadowColor = color; ctx.shadowBlur = blur * RS; }
+function noGlow() { ctx.shadowBlur = 0; }
+function circle(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+function oval(x, y, rx, ry) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); }
+function rr(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function blit(layer, alpha) {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+}
+
+// ---------- Rendu : personnages ----------
+// Croqui, le héros : petit robot-cube vert néon à antenne.
+function drawBot(x, y, k, face, open, t, rot) {
+  const fx = face >= 0 ? DX[face] : 0, fy = face >= 0 ? DY[face] : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot + fx * 0.12);
+  ctx.scale(k, k);
+  const wob = Math.sin(t * 7) * 1.5 - fx * 1.5;
+  ctx.strokeStyle = COL.hero;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -8);
+  ctx.quadraticCurveTo(wob * 0.3, -11, wob, -13);
+  ctx.stroke();
+  glow(COL.powerGlow, 8);
+  ctx.fillStyle = '#ffb8f4';
+  circle(wob, -13.5, 2.1);
+  glow(COL.hero, 14);
+  ctx.fillStyle = COL.hero;
+  rr(-10, -9, 20, 19, 6);
+  ctx.fill();
+  noGlow();
+  const ox = fx * 2, oy = fy * 1.6;
+  ctx.fillStyle = '#0d2a00';
+  rr(-7.5 + ox, -6 + oy, 15, 7.5, 3.5);
+  ctx.fill();
+  ctx.fillStyle = '#f4ffe4';
+  const ex = ox + fx * 1.1, ey = oy + fy * 1.1;
+  ctx.fillRect(-5 + ex, -4.4 + ey, 2.8, 3.8);
+  ctx.fillRect(2.2 + ex, -4.4 + ey, 2.8, 3.8);
+  const mh = 1.3 + open * 4.2;
+  ctx.fillStyle = '#0d2a00';
+  rr(-4 + ox, 5.2 + oy - mh / 2, 8, mh, Math.min(2, mh / 2));
+  ctx.fill();
+  ctx.restore();
+}
+function drawHero(t) {
+  const x = (hero.x + 0.5) * TILE, y = OY + (hero.y + 0.5) * TILE;
+  if (game.state === 'dying' && game.timer > DEATH_FREEZE) {
+    const d = game.timer - DEATH_FREEZE;
+    const k = Math.max(0, 1 - d / 0.9);
+    if (k > 0) drawBot(x, y, k, hero.face, 1, t, d * 9);
+    const a = Math.max(0, 1 - d / 1.5);
+    if (a <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    glow(COL.hero, 10);
+    ctx.fillStyle = d < 0.35 ? '#ffffff' : COL.hero;
+    for (let i = 0; i < 16; i++) {                          // éclats de pixels
+      const ang = (i / 16) * Math.PI * 2 + d * 0.8;
+      const dist = 5 + d * 48 * (i % 2 ? 0.7 : 1);
+      const s = i % 3 === 0 ? 4 : 3;
+      ctx.fillRect(x + Math.cos(ang) * dist - s / 2, y + Math.sin(ang) * dist - s / 2, s, s);
+    }
+    ctx.restore();
+    return;
+  }
+  const open = hero.moving && game.state === 'playing' ? (Math.sin(hero.anim * 17) + 1) / 2 : 0.35;
+  drawBot(x, y, 1, hero.face, open, t, 0);
+}
+// Les 4 ennemis : étoile à pointes, losange, gelée, hexagone.
+function enemyShape(type, t, lx) {
+  ctx.beginPath();
+  if (type === 0) {
+    const rot = t * 2.2;
+    for (let i = 0; i < 18; i++) {
+      const a = rot + (i * Math.PI) / 9, r = i % 2 ? 8.6 : 12.6;
+      if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+  } else if (type === 1) {
+    ctx.rotate(lx * 0.18);
+    ctx.moveTo(0, -12); ctx.lineTo(11, 0); ctx.lineTo(0, 12); ctx.lineTo(-11, 0);
+  } else if (type === 2) {
+    for (let i = 0; i <= 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      const r = 11 + Math.sin(a * 5 + t * 7) * 1.3 + Math.sin(a * 3 - t * 4.3) * 0.9;
+      if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+  } else {
+    const sq = 1 + Math.sin(t * 6) * 0.04;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      if (i) ctx.lineTo(Math.cos(a) * 11 * sq, Math.sin(a) * 11 / sq); else ctx.moveTo(11 * sq, 0);
+    }
+  }
+  ctx.closePath();
+}
+function enemyFace(type, lx, ly, t, wild, body) {
+  const px = lx * 1.3, py = ly * 1.3;
+  ctx.fillStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  if (type === 0) {                                         // sourcils froncés
+    oval(-4, -1, 2.9, 3.2); oval(4, -1, 2.9, 3.2);
+    ctx.fillStyle = '#1b0010';
+    circle(-4 + px, -1 + py, 1.6); circle(4 + px, -1 + py, 1.6);
+    ctx.strokeStyle = '#3d0014';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-7.2, -6); ctx.lineTo(-1.8, -4); ctx.moveTo(7.2, -6); ctx.lineTo(1.8, -4);
+    ctx.stroke();
+  } else if (type === 1) {                                  // paupières mi-closes + rictus
+    oval(-3.8, -0.5, 2.8, 3); oval(3.8, -0.5, 2.8, 3);
+    ctx.fillStyle = '#16002e';
+    circle(-3.8 + px, 0.3 + py * 0.6, 1.5); circle(3.8 + px, 0.3 + py * 0.6, 1.5);
+    ctx.fillStyle = body;
+    ctx.fillRect(-7, -4, 6.4, 3.2); ctx.fillRect(0.6, -4, 6.4, 3.2);
+    ctx.strokeStyle = '#2a0050';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-6.4, -0.9); ctx.lineTo(-1.2, -0.9); ctx.moveTo(1.2, -0.9); ctx.lineTo(6.4, -0.9);
+    ctx.moveTo(-2.5, 5); ctx.quadraticCurveTo(0.5, 6.5, 3, 4.2);
+    ctx.stroke();
+  } else if (type === 2) {                                  // yeux dépareillés
+    const j = wild ? Math.sin(t * 37) * 0.8 : 0;
+    oval(-3.8, -1.5, 3.4, 3.6); oval(4.2, -0.5, 2.3, 2.5);
+    ctx.fillStyle = '#2a1000';
+    circle(-3.8 + px + j, -1.5 + py, 1.8); circle(4.2 + px * 0.8 - j, -0.5 + py * 0.8, 1.2);
+    ctx.strokeStyle = '#4a1d00';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-4, 5.2); ctx.lineTo(-2, 4); ctx.lineTo(0, 5.2); ctx.lineTo(2, 4); ctx.lineTo(4, 5.2);
+    ctx.stroke();
+  } else {                                                  // grands yeux + joues roses
+    oval(-4, -1.5, 3.1, 3.4); oval(4, -1.5, 3.1, 3.4);
+    ctx.fillStyle = '#00213a';
+    circle(-4 + px, -1.5 + py, 1.9); circle(4 + px, -1.5 + py, 1.9);
+    ctx.fillStyle = '#ffffff';
+    circle(-4.6 + px, -2.4 + py, 0.6); circle(3.4 + px, -2.4 + py, 0.6);
+    ctx.fillStyle = 'rgba(255, 110, 190, 0.75)';
+    oval(-6.4, 3.3, 1.9, 1.1); oval(6.4, 3.3, 1.9, 1.1);
+    ctx.strokeStyle = '#003050';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-1.2, 4.6); ctx.lineTo(1.2, 4.6);
+    ctx.stroke();
+  }
+}
+function scaredFace(flash) {
+  const c = flash ? '#ff2d55' : '#ffd9e6';
+  ctx.fillStyle = c;
+  ctx.fillRect(-5, -4, 3, 3);
+  ctx.fillRect(2, -4, 3, 3);
+  ctx.strokeStyle = c;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-6, 4.5);
+  for (let i = 1; i <= 6; i++) ctx.lineTo(-6 + i * 2, i % 2 ? 2.6 : 4.5);
+  ctx.stroke();
+}
+function drawEnemy(type, x, y, look, t, mode, k, wild) {
+  const lx = look >= 0 ? DX[look] : 0, ly = look >= 0 ? DY[look] : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(k, k);
+  if (mode === 'eyes') {                                    // ennemi mangé : il ne reste que les yeux
+    glow('#ffffff', 6);
+    ctx.fillStyle = '#ffffff';
+    oval(-4, -1, 3.1, 3.7); oval(4, -1, 3.1, 3.7);
+    noGlow();
+    ctx.fillStyle = '#2638ff';
+    circle(-4 + lx * 1.5, -1 + ly * 1.6, 1.8); circle(4 + lx * 1.5, -1 + ly * 1.6, 1.8);
+    ctx.restore();
+    return;
+  }
+  const body = mode === 'normal' ? ENEMIES[type].color : mode === 'fright' ? COL.fright : '#eef0ff';
+  const gc = mode === 'normal' ? body : mode === 'fright' ? COL.frightGlow : '#ffffff';
+  glow(gc, 14);
+  ctx.fillStyle = body;
+  ctx.strokeStyle = body;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  enemyShape(type, t, lx);
+  ctx.fill();
+  if (type === 1 || type === 3) ctx.stroke();               // coins arrondis
+  noGlow();
+  if (mode === 'normal') enemyFace(type, lx, ly, t, wild, body);
+  else scaredFace(mode === 'flash');
+  ctx.restore();
+}
+function drawGhost(g, t) {
+  const x = (g.x + 0.5) * TILE;
+  const y = OY + (g.y + 0.5) * TILE + Math.sin(t * 5 + g.type * 1.7) * 0.8;
+  let mode = 'normal';
+  if (g.state === 'eyes' || g.state === 'entering') mode = 'eyes';
+  else if (g.frightened) {
+    const flashing = game.frightTimer < Math.min(2, game.P.frightTime * 0.4) && Math.floor(t * 8) % 2 === 0;
+    mode = flashing ? 'flash' : 'fright';
+  }
+  drawEnemy(g.type, x, y, g.look, t, mode, 1, g.randomMode && isChase());
+}
+function drawPowerPellets(t) {
+  const live = game.state === 'playing' || game.state === 'eat';
+  const pulse = live ? (Math.sin(t * 7) + 1) / 2 : 0.6;
+  ctx.fillStyle = COL.power;
+  glow(COL.powerGlow, 8 + pulse * 12);
+  for (const [c, r] of POWER_POS) {
+    if (pellets[r][c] === 2) circle((c + 0.5) * TILE, OY + (r + 0.5) * TILE, 4.6 + pulse * 1.6);
+  }
+  noGlow();
+}
+
+// ---------- Rendu : écrans ----------
+let uiTime = 0;
+const blink = (period, duty) => uiTime % period < period * duty;
+
+function drawHud() {
+  drawText('SCORE', 14, 9, { size: 1.6, color: COL.label, glow: 5 });
+  drawText(String(game.score), 14, 26, { size: 2.4, color: '#fff', glow: 6 });
+  drawText('RECORD', W / 2, 9, { size: 1.6, color: COL.label, align: 'center', glow: 5 });
+  drawText(String(Math.max(game.record, game.score)), W / 2, 26, { size: 2.4, color: '#fff', align: 'center', glow: 6 });
+  drawText('NIVEAU', W - 14, 9, { size: 1.6, color: COL.label, align: 'right', glow: 5 });
+  drawText(String(game.level), W - 14, 26, { size: 2.4, color: '#fff', align: 'right', glow: 6 });
+  const by = OY + ROWS * TILE + HUD_BOTTOM / 2;
+  for (let i = 0; i < game.lives; i++) drawBot(22 + i * 28, by + 2, 0.72, RIGHT, 0.35, uiTime + i, 0);
+  drawText(Snd.muted ? 'P PAUSE   M SON : COUPÉ' : 'P PAUSE   M SON', W - 14, by - 4, { size: 1.3, color: COL.dim, align: 'right' });
+}
+function drawGame() {
+  const st = game.state, t = game.time;
+  const flash = st === 'levelDone' && game.timer > LEVEL_HIDE && Math.floor((game.timer - LEVEL_HIDE) / 0.2) % 2 === 0;
+  blit(flash ? wallFlashLayer : wallLayer);
+  blit(pelletLayer);
+  drawPowerPellets(t);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, OY, W, ROWS * TILE);
+  ctx.clip();                                               // cache les entités dans les tunnels
+  const hideGhosts = st === 'gameover' || (st === 'dying' && game.timer > DEATH_FREEZE) ||
+    (st === 'levelDone' && game.timer > LEVEL_HIDE);
+  if (!hideGhosts) for (const g of ghosts) if (!g.hidden) drawGhost(g, t);
+  if (st !== 'gameover') drawHero(t);
+  if (game.popup) {
+    drawText(game.popup.text, (game.popup.x + 0.5) * TILE, OY + (game.popup.y + 0.5) * TILE - 5,
+      { size: 1.6, color: '#29e7ff', align: 'center', glow: 8 });
+  }
+  ctx.restore();
+  drawHud();
+  if (st === 'ready') {
+    const a = 'NIVEAU ' + game.level, b = 'PRÊT !';
+    const wa = textWidth(a, 1.6), wb = textWidth(b, 1.6);
+    const x0 = W / 2 - (wa + wb + 14) / 2;
+    drawText(a, x0, MSG_Y - 5.6, { size: 1.6, color: '#29e7ff', glow: 8 });
+    drawText(b, x0 + wa + 14, MSG_Y - 5.6, { size: 1.6, color: COL.hero, glow: 8 });
+  }
+  if (st === 'levelDone' && game.timer > LEVEL_HIDE) {
+    drawText('NIVEAU TERMINÉ !', W / 2, MSG_Y - 5.6, { size: 1.6, color: COL.hero, align: 'center', glow: 10 });
+  }
+  if (st === 'gameover') drawGameOver();
+  if (game.paused) drawPause();
+}
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(0, 0, 8, 0.74)';
+  ctx.fillRect(0, OY, W, ROWS * TILE);
+  drawText('GAME OVER', W / 2, OY + 150, { size: 5, color: '#ff2d55', align: 'center', glow: 20 });
+  drawText('SCORE FINAL', W / 2, OY + 232, { size: 1.8, color: COL.label, align: 'center', glow: 6 });
+  drawText(String(game.score), W / 2, OY + 258, { size: 4, color: '#ffffff', align: 'center', glow: 10 });
+  if (game.newRecord) {
+    if (blink(0.6, 0.6)) drawText('NOUVEAU RECORD !', W / 2, OY + 318, { size: 2.2, color: COL.hero, align: 'center', glow: 12 });
+  } else {
+    drawText('RECORD : ' + game.record, W / 2, OY + 318, { size: 1.8, color: COL.dim, align: 'center' });
+  }
+  drawText('NIVEAU ATTEINT : ' + game.level, W / 2, OY + 352, { size: 1.6, color: '#29e7ff', align: 'center', glow: 6 });
+  if (game.timer > 0.8 && blink(1.2, 0.7)) {
+    drawText('APPUIE SUR ENTRÉE POUR REJOUER', W / 2, OY + 432, { size: 2, color: '#ffffff', align: 'center', glow: 10, glowColor: COL.hero });
+  }
+}
+function drawPause() {
+  ctx.fillStyle = 'rgba(0, 0, 8, 0.62)';
+  ctx.fillRect(0, OY, W, ROWS * TILE);
+  drawText('PAUSE', W / 2, OY + 250, { size: 5, color: '#29e7ff', align: 'center', glow: 18 });
+  if (blink(1.2, 0.7)) drawText('P OU ENTRÉE POUR REPRENDRE', W / 2, OY + 318, { size: 1.6, color: '#ffffff', align: 'center' });
+}
+function drawTitle() {
+  const t = uiTime;
+  blit(wallLayer, 0.14);
+  drawText('RECORD  ' + game.record, W / 2, 16, { size: 1.6, color: COL.label, align: 'center', glow: 6 });
+  drawText('CROQUE', W / 2, 58, { size: 6, color: COL.hero, align: 'center', glow: 18 });
+  drawText('NÉON', W / 2, 124, { size: 6, color: '#ff4fd8', align: 'center', glow: 18 });
+  drawText('LE LABYRINTHE ARCADE', W / 2, 180, { size: 1.6, color: COL.dim, align: 'center' });
+  const cast = [{ name: 'CROQUI', desc: "C'EST TOI : DÉVORE TOUT !", color: COL.hero }].concat(ENEMIES);
+  const sx = 128;
+  cast.forEach((e, i) => {
+    const y0 = 220 + i * 46;
+    if (i === 0) drawBot(sx, y0 + 9, 1, RIGHT, (Math.sin(t * 9) + 1) / 2, t, 0);
+    else drawEnemy(i - 1, sx, y0 + 9 + Math.sin(t * 4 + i) * 1.2, [LEFT, DOWN, RIGHT, UP][Math.floor(t * 0.8 + i) % 4], t, 'normal', 1, i === 3);
+    drawText(e.name, sx + 30, y0, { size: 2, color: e.color, glow: 8 });
+    drawText(e.desc, sx + 30, y0 + 19, { size: 1.3, color: COL.dim });
+  });
+  const py = 466;
+  ctx.fillStyle = COL.pellet;
+  glow(COL.pelletGlow, 5);
+  ctx.fillRect(110, py + 3, 4, 4);
+  ctx.fillStyle = COL.power;
+  glow(COL.powerGlow, 14);
+  circle(222, py + 5, 5.5);
+  noGlow();
+  drawEnemy(3, 334, py + 5, LEFT, t, 'fright', 0.8, false);
+  drawText('10 PTS', 122, py, { size: 1.5, color: '#ffffff' });
+  drawText('50 PTS', 234, py, { size: 1.5, color: '#ffffff' });
+  drawText('200 À 1600', 348, py, { size: 1.5, color: '#ffffff' });
+  drawText('FLÈCHES OU ZQSD : SE DÉPLACER', W / 2, 520, { size: 1.5, color: '#c9cfff', align: 'center' });
+  drawText('P : PAUSE      M : SON', W / 2, 542, { size: 1.5, color: '#c9cfff', align: 'center' });
+  if (blink(1.2, 0.7)) {
+    drawText('APPUIE SUR ENTRÉE POUR JOUER', W / 2, 604, { size: 2.2, color: '#ffffff', align: 'center', glow: 12, glowColor: COL.hero });
+  }
+  drawText("OU TOUCHE L'ÉCRAN", W / 2, 638, { size: 1.3, color: COL.dim, align: 'center' });
+}
+function render() {
+  ctx.setTransform(RS, 0, 0, RS, 0, 0);
+  ctx.globalAlpha = 1;
+  noGlow();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  if (game.state === 'title') drawTitle(); else drawGame();
+  blit(fxLayer);
+}
+
+// ---------- Entrées ----------
+const KEY_CODES = {
+  ArrowUp: UP, ArrowLeft: LEFT, ArrowDown: DOWN, ArrowRight: RIGHT,
+  KeyW: UP, KeyA: LEFT, KeyS: DOWN, KeyD: RIGHT,           // = Z Q S D sur un clavier AZERTY
+};
+const KEY_CHARS = { z: UP, q: LEFT, s: DOWN, d: RIGHT, w: UP, a: LEFT };
+function keyDir(e) {
+  if (e.code && KEY_CODES[e.code] !== undefined) return KEY_CODES[e.code];
+  if (KEY_CODES[e.key] !== undefined) return KEY_CODES[e.key];
+  if ((!e.code || e.code === 'Unidentified') && e.key && e.key.length === 1) {
+    const d = KEY_CHARS[e.key.toLowerCase()];
+    if (d !== undefined) return d;
+  }
+  return NONE;
+}
+function confirmAction() {
+  if (game.state === 'title') newGame();
+  else if (game.state === 'gameover') { if (game.timer > 0.8) newGame(); }
+  else if (game.paused) game.paused = false;
+}
+function togglePause() {
+  if (game.state !== 'title' && game.state !== 'gameover') game.paused = !game.paused;
+}
+function autoPause() {
+  if (game.state !== 'title' && game.state !== 'gameover') game.paused = true;
+}
+window.addEventListener('keydown', e => {
+  Snd.unlock();
+  const d = keyDir(e);
+  if (d !== NONE) { e.preventDefault(); hero.next = d; return; }
+  const k = e.key;
+  if (k === 'Enter' || k === ' ' || e.code === 'NumpadEnter') { e.preventDefault(); confirmAction(); }
+  else if (k === 'p' || k === 'P' || k === 'Escape') { e.preventDefault(); togglePause(); }
+  else if (k === 'm' || k === 'M') { Snd.muted = !Snd.muted; }
+});
+let touch0 = null, swiped = false;
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  Snd.unlock();
+  const p = e.changedTouches[0];
+  touch0 = { x: p.clientX, y: p.clientY };
+  swiped = false;
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (!touch0) return;
+  const p = e.changedTouches[0];
+  const dx = p.clientX - touch0.x, dy = p.clientY - touch0.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) > 24) {
+    hero.next = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHT : LEFT) : (dy > 0 ? DOWN : UP);
+    touch0 = { x: p.clientX, y: p.clientY };
+    swiped = true;
+  }
+}, { passive: false });
+canvas.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (touch0 && !swiped) confirmAction();
+  touch0 = null;
+}, { passive: false });
+canvas.addEventListener('mousedown', () => {
+  Snd.unlock();
+  try { canvas.focus(); } catch (e) { /* rien */ }
+  if (game.state === 'title' || game.state === 'gameover' || game.paused) confirmAction();
+});
+window.addEventListener('blur', autoPause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
+window.addEventListener('pagehide', () => { if (game.score > game.record) saveRecord(game.score); });
+let resizeQueued = false;
+window.addEventListener('resize', () => {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => { resizeQueued = false; resize(); });
+});
+
+// ---------- Boucle principale (requestAnimationFrame) ----------
+let lastTs = 0;
+function frame(ts) {
+  const now = ts / 1000;
+  let dt = lastTs ? now - lastTs : 0;
+  lastTs = now;
+  if (!(dt >= 0)) dt = 0;
+  if (dt > 0.1) dt = 0.1;                                   // onglet en arrière-plan, gros ralentissement
+  uiTime += dt;
+  if (!game.paused) {
+    const steps = Math.max(1, Math.ceil(dt / MAX_STEP));    // sous-pas : collisions fiables à tout FPS
+    for (let i = 0; i < steps; i++) update(dt / steps);
+  }
+  render();
+  const bar = document.getElementById('arcadeBar');
+  const showBar = game.state === 'title' || game.state === 'gameover' || game.paused;
+  if (bar.hidden === showBar) bar.hidden = !showBar;
+  if (game.state === 'playing' || game.state === 'ready') arcadeMsg('');
+  requestAnimationFrame(frame);
+}
+
+pellets = freshPellets();
+resetActors();
+resize();
+try { canvas.focus(); } catch (e) { /* rien */ }
+requestAnimationFrame(frame);
+arcadeSync();
+</script>
+</body>
+</html>
