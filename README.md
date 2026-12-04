@@ -1,6 +1,6 @@
 # Arcade
 
-Ma plateforme de jeux HTML, jouable sur PC et téléphone, installable comme une appli.
+Ma plateforme de jeux HTML, jouable sur PC et téléphone, installable comme une appli ou jouable depuis un navigateur.
 
 ## Contenu
 - `index.html` : la page d'accueil (liste des jeux dans le tableau `JEUX`)
